@@ -2,21 +2,24 @@
 
 Ứng dụng Windows theo dõi hạn mức Codex theo từng tài khoản. Dashboard hiển thị phần trăm còn lại của kỳ 5 giờ và kỳ tuần, cùng thời gian đến lần reset.
 
-## Cài đặt v1.0.0 trên Windows x64
+## Cài đặt v1.0.1 trên Windows x64
 
-1. Cài .NET 8 Desktop Runtime (x64), Microsoft Edge WebView2 Runtime và Python 3 với Tcl/Tk. Thêm Python và Codex CLI vào PATH để ứng dụng gọi được `pythonw.exe` và `codex`. Có thể kiểm tra trong PowerShell bằng `where.exe pythonw`, `where.exe codex` và `dotnet --list-runtimes` (cần thấy Microsoft.WindowsDesktop.App 8.x).
-2. Tải [ZIP và SHA256SUMS.txt từ release v1.0.0](https://github.com/tth-d2t/Codex-Usage-Dashboard/releases/tag/v1.0.0). Trong thư mục tải xuống, chạy `Get-FileHash .\CodexUsageDashboard-1.0.0.zip -Algorithm SHA256`. Đối chiếu với SHA256SUMS.txt trước khi giải nén.
-3. Giải nén **toàn bộ** ZIP vào một thư mục và chạy **Run Dashboard.cmd** tại đó. Ứng dụng dùng các thư mục con để tìm backend và AccountBridge.
+1. Cài .NET 8 Desktop Runtime (x64), Microsoft Edge WebView2 Runtime, Python 3 có Tcl/Tk và Codex. Bạn cần xác định vị trí của hai tệp `pythonw.exe` và `codex.exe` từ bản cài tin cậy trên máy mới.
+2. Tải [ZIP và SHA256SUMS.txt từ release v1.0.1](https://github.com/tth-d2t/Codex-Usage-Dashboard/releases/tag/v1.0.1). Chạy `Get-FileHash .\CodexUsageDashboard-1.0.1.zip -Algorithm SHA256` và đối chiếu với `SHA256SUMS.txt`.
+3. Giải nén toàn bộ ZIP. Trong thư mục chứa `Run Dashboard.cmd`, sao chép `executables.example.json` thành `executables.local.json`. Điền đường dẫn tuyệt đối đến hai tệp trên máy mới. Trong JSON, dùng dấu `/` như ví dụ hoặc ghi hai dấu gạch chéo ngược cho mỗi dấu gạch chéo ngược trong đường dẫn.
+4. Chạy `Run Dashboard.cmd`. Đăng nhập các profile cần theo dõi. Gói ZIP không chứa danh mục tài khoản hoặc thông tin đăng nhập từ PC01. Nếu Codex hoặc Python đổi vị trí sau khi cập nhật, sửa lại `executables.local.json`.
+
+Bản 1.0.1 xác thực thư mục profile trước khi sử dụng, giới hạn nguồn và lệnh của WebView2, đồng thời chạy chương trình từ đường dẫn tuyệt đối đã cấu hình. Cửa sổ nổi chỉ được gửi tín hiệu sẵn sàng.
 
 ## Sử dụng
 
 - Chọn một tài khoản để xem hạn mức. Dùng **Thêm user**, **Đổi tên** hoặc **Gỡ user** để quản lý danh sách dùng chung với Revit Bot. Chọn **Đăng nhập** nếu profile mới hoặc phiên đăng nhập đã hết hạn.
-- Hạn mức tự cập nhật mỗi 5 phút. Bấm **Làm mới tất cả** để đọc lại ngay. Bấm tiêu đề sắp xếp để đổi thứ tự. **Chọn còn nhiều** chọn profile trong dashboard.
+- Tài khoản đang xem được đọc ngay khi chọn và đọc dự phòng mỗi 60 giây. Các tài khoản còn lại được đọc mỗi 5 phút. Dashboard cũng cập nhật khi nhận sự kiện hạn mức từ Codex. Bấm **Làm mới tất cả** để đọc lại ngay. Bấm tiêu đề sắp xếp để đổi thứ tự. **Chọn còn nhiều** chọn profile trong dashboard.
 - Bấm **Thu nhỏ** để hiện biểu tượng não nổi trên desktop. Bên trái là kỳ 5 giờ, bên phải là kỳ tuần. Số trên mỗi bên là phần trăm còn lại. Thời gian bên cạnh đếm đến lần reset. Giữ và kéo chuột trái để di chuyển, nhấp đúp để mở lại dashboard.
 
 ## Build từ mã nguồn
 
-Trên Windows với .NET 8 SDK và các thành phần chạy ở trên, mở PowerShell tại thư mục gốc của repo rồi chạy:
+Trên Windows với .NET 8 SDK và các thành phần chạy ở trên, tạo `executables.local.json` theo bước 3 ở trên. Sau đó mở PowerShell tại thư mục gốc và chạy:
 
 ```powershell
 dotnet build .\AccountBridge\AccountBridge.csproj -c Release
@@ -25,16 +28,3 @@ dotnet publish .\WebDashboard\WebDashboard.csproj -c Release --no-self-contained
 ```
 
 WebDashboard dùng WPF và WebView2 cho giao diện. Hai tệp Python ở thư mục gốc xử lý profile và usage. AccountBridge truy cập danh mục tài khoản cục bộ. Biểu tượng ứng dụng sử dụng [Lucide Brain](https://lucide.dev/icons/brain), kèm [giấy phép](WebDashboard/assets/Lucide-LICENSE.txt).
-
-### Cấu hình đường dẫn khi build từ nhánh main
-
-Trước khi chạy launcher, tạo tệp `executables.local.json` ở thư mục gốc của checkout. Điền đường dẫn tuyệt đối tới bản Python và Codex tin cậy trên máy. Khi Codex Desktop cập nhật và đường dẫn thay đổi, cập nhật tệp này.
-
-```json
-{
-  "pythonw": "C:/path/to/Python/pythonw.exe",
-  "codex": "C:/path/to/Codex/codex.exe"
-}
-```
-
-Bản sửa bảo mật nằm trên nhánh main. Gói ZIP v1.0.0 được phát hành trước bản sửa này.
