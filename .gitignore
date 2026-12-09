@@ -3,3 +3,4 @@ obj/
 __pycache__/
 .vs/
 releases/
+executables.local.json

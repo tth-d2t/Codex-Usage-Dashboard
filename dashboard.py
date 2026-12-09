@@ -4,6 +4,7 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 import tkinter.font as tkfont
 from datetime import datetime
@@ -12,10 +13,16 @@ from tkinter import messagebox, simpledialog, ttk
 
 ROOT = Path(os.environ["LOCALAPPDATA"]) / "TD" / "BotAccounts"
 CATALOG = ROOT / "catalog.json"
-CODEX = subprocess.run(["where.exe", "codex"], capture_output=True, text=True, check=True).stdout.splitlines()[0]
+def codex_executable():
+    settings = Path(__file__).with_name("executables.local.json")
+    path = Path(json.loads(settings.read_text(encoding="utf-8-sig"))["codex"])
+    if not path.is_absolute() or path.drive.startswith(chr(92)) or path.name.lower() != "codex.exe" or not path.is_file():
+        raise RuntimeError("Configure the absolute local path to codex.exe.")
+    return str(path)
+
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 REFRESH_INTERVAL_MS = 5 * 60 * 1000
-BRIDGE = Path(__file__).resolve().parent / "AccountBridge" / "bin" / "Release" / "net8.0" / "AccountBridge.dll"
+BRIDGE = Path(__file__).resolve().parent / "AccountBridge" / "bin" / "Release" / "net8.0" / "AccountBridge.exe"
 
 class Dashboard:
     def __init__(self):
@@ -28,6 +35,10 @@ class Dashboard:
         self.accounts = []
         self.usage = {}
         self.pending = set()
+        self.watch_uid = self.watch_ready = self.watch_thread = self.watch_stop = None
+        self.next_watch = self.event_count = 0
+        self.last_attempt = {}
+        self.last_success = {}
         self.availability = {}
         self.account_emails = {}
         self.desktop_email = None
@@ -98,8 +109,13 @@ class Dashboard:
         style.configure("Treeview.Heading", font=heading, padding=(4, 6))
 
     def automatic_refresh(self):
-        self.refresh_all()
-        self.root.after(REFRESH_INTERVAL_MS, self.automatic_refresh)
+        now = time.monotonic()
+        for item in [self.desktop_item, *self.accounts]:
+            uid = item["profile"]["id"]
+            interval = 60 if uid == self.selected else REFRESH_INTERVAL_MS / 1000
+            if now - self.last_attempt.get(uid, float("-inf")) >= interval:
+                self.start_read(item)
+        self.root.after(1000, self.automatic_refresh)
 
     def load(self):
         try:
@@ -138,22 +154,23 @@ class Dashboard:
             pass
         self.root.after(3000, self.check_catalog)
 
-    def account_command(self, action, uid="", name=""):
-        if not BRIDGE.is_file():
-            messagebox.showerror("Tài khoản", "Thiếu AccountBridge. Hãy build ứng dụng trước.")
-            return None
+    def call_bridge(self, action, uid="", name=""):
         env = os.environ.copy()
         env.pop("DASHBOARD_TEST_ROOT", None)
+        result = subprocess.run([str(BRIDGE)], input=json.dumps(
+            {"action": action, "id": uid, "name": name}, ensure_ascii=False),
+            capture_output=True, text=True, encoding="utf-8", timeout=15,
+            env=env, creationflags=CREATE_NO_WINDOW)
+        payload = json.loads(result.stdout)
+        if result.returncode or not payload.get("ok"):
+            raise RuntimeError(payload.get("error", "Account catalog rejected the request."))
+        return payload["result"]
+
+    def account_command(self, action, uid="", name=""):
         try:
-            result = subprocess.run(["dotnet", str(BRIDGE)], input=json.dumps(
-                {"action": action, "id": uid, "name": name}, ensure_ascii=False),
-                capture_output=True, text=True, encoding="utf-8", timeout=15,
-                env=env, creationflags=CREATE_NO_WINDOW)
-            payload = json.loads(result.stdout)
-            if result.returncode or not payload.get("ok"):
-                raise RuntimeError(payload.get("error", "Không thể cập nhật catalog."))
+            result = self.call_bridge(action, uid, name)
             self.load()
-            return payload["result"]
+            return result
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
             messagebox.showerror("Tài khoản", str(error))
             return None
@@ -363,16 +380,47 @@ class Dashboard:
         if uid in self.pending:
             return
         self.pending.add(uid)
-        self.availability.pop(uid, None)
-        self.usage[uid] = ("—", "—", "Đang đọc…")
+        self.last_attempt[uid] = time.monotonic()
+        self.usage.setdefault(uid, ("—", "—", "Đang đọc…"))
         self.redraw()
         threading.Thread(target=self.read_usage, args=(item,), daemon=True).start()
 
-    def read_usage(self, item):
+    def sync_listener(self):
+        item = self.chosen()
+        uid = item["profile"]["id"] if item else None
+        if uid != self.watch_uid:
+            if self.watch_stop:
+                self.watch_stop.set()
+            self.watch_uid = uid
+            self.watch_ready = None
+            self.next_watch = 0
+        if uid and time.monotonic() >= self.next_watch:
+            if self.watch_thread and self.watch_thread.is_alive():
+                return
+            self.watch_stop = threading.Event()
+            self.watch_thread = threading.Thread(target=self.read_usage, args=(item, self.watch_stop), daemon=True)
+            self.watch_thread.start()
+            self.next_watch = time.monotonic() + 60
+
+    def apply_notification(self, uid, params, snapshot, email, watch):
+        if watch.is_set() or not isinstance(params, dict):
+            return
+        limits = (params.get("rateLimitsByLimitId") or {}).get("codex") or params.get("rateLimits")
+        if not isinstance(limits, dict) or limits.get("limitId") not in (None, "codex"):
+            return
+        if not any(isinstance(limits.get(k), dict) for k in ("primary","secondary")):
+            return
+        previous = (snapshot.get("rateLimitsByLimitId") or {}).get("codex") or snapshot.get("rateLimits") or {}
+        snapshot["rateLimits"] = {**previous, **limits}
+        snapshot.pop("rateLimitsByLimitId", None)
+        self.publish_limits(uid, snapshot, email, watch)
+
+    def read_usage(self, item, watch=None):
         uid = item["profile"]["id"]
         proc = None
         try:
-            home = Path(item["codexHome"])
+            home = (Path.home() / ".codex" if item.get("desktop") else
+                    Path(self.call_bridge("resolveHome", uid)["home"]))
             if not home.is_absolute() or not home.is_dir():
                 raise RuntimeError("Profile chưa sẵn sàng")
             env = os.environ.copy()
@@ -381,7 +429,7 @@ class Dashboard:
                         "CODEX_ACCESS_TOKEN", "OPENAI_ACCESS_TOKEN", "OPENAI_IDENTITY_TOKEN_FILE",
                         "OPENAI_IDENTITY_PROVIDER_CONFIG"):
                 env.pop(key, None)
-            command = [CODEX, "app-server", "--listen", "stdio://"]
+            command = [codex_executable(), "app-server", "--listen", "stdio://"]
             if not item.get("desktop"):
                 command.extend(["-c", 'cli_auth_credentials_store="keyring"',
                                 "-c", 'forced_login_method="chatgpt"'])
@@ -397,6 +445,7 @@ class Dashboard:
                         continue
                 responses.put(None)
             threading.Thread(target=reader, daemon=True).start()
+            initial_events = []
             def request(number, method, params):
                 proc.stdin.write(json.dumps({"jsonrpc":"2.0", "id":number, "method":method, "params":params}) + "\n")
                 proc.stdin.flush()
@@ -404,6 +453,8 @@ class Dashboard:
                     result = responses.get(timeout=20)
                     if result is None:
                         raise RuntimeError("App-server đã đóng")
+                    if watch is not None and result.get("method") == "account/rateLimits/updated":
+                        initial_events.append(result.get("params"))
                     if result.get("id") == number:
                         if result.get("error"):
                             error = result["error"]
@@ -423,36 +474,30 @@ class Dashboard:
                 self.queue.put((uid, None, None, email))
                 return
             data = request(3, "account/rateLimits/read", {"excludeResetCreditDetails":True})
-            limits = (data.get("rateLimitsByLimitId") or {}).get("codex") or data.get("rateLimits") or {}
-            def window(key):
-                value = limits.get(key) or {}
-                used = value.get("usedPercent")
-                if not isinstance(used, (int, float)):
-                    return "—"
-                remaining = max(0, min(100, 100 - used))
-                stamp = value.get("resetsAt")
-                when = datetime.fromtimestamp(stamp).strftime("%d/%m %H:%M") if isinstance(stamp, (int, float)) else ""
-                return f"{remaining:g}% · {when}" if when else f"{remaining:g}%"
-            windows = [limits.get(name) for name in ("primary", "secondary")]
-            used = [value.get("usedPercent") for value in windows if isinstance(value, dict)
-                    and isinstance(value.get("usedPercent"), (int, float))]
-            remaining = min(max(0, min(100, 100 - value)) for value in used) if used else None
-            individual = limits.get("individualLimit") or {}
-            individual_remaining = individual.get("remainingPercent")
-            if isinstance(individual_remaining, (int, float)):
-                remaining = min(remaining, individual_remaining) if remaining is not None else None
-            allowed = data.get("ordinaryUsageAllowed") is not False and limits.get("spendControlReached") is not True
-            eligible = allowed and remaining is not None and remaining > 0
-            status = "Cập nhật " + datetime.now().strftime("%H:%M:%S")
-            if not allowed:
-                status = "Bị giới hạn usage hoặc chi tiêu"
-            self.queue.put((uid, (window("primary"), window("secondary"), status),
-                            {"remaining": remaining, "eligible": eligible,
-                             "five_reset": (limits.get("primary") or {}).get("resetsAt"),
-                             "week_reset": (limits.get("secondary") or {}).get("resetsAt")}, email))
-        except (OSError, RuntimeError, queue.Empty, ValueError) as exc:
+            if watch is None:
+                self.publish_limits(uid, data, email)
+                return
+            if watch.is_set():
+                return
+            self.watch_ready = watch
+            for params in initial_events:
+                self.apply_notification(uid, params, data, email, watch)
+            while not watch.is_set():
+                try:
+                    notification = responses.get(timeout=.5)
+                except queue.Empty:
+                    continue
+                if notification is None:
+                    break
+                if notification.get("method") == "account/rateLimits/updated":
+                    self.apply_notification(uid, notification.get("params"), data, email, watch)
+        except (OSError, RuntimeError, queue.Empty, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
+            if watch is not None:
+                return
             self.queue.put((uid, ("—", "—", "Không đọc được · " + ("hết thời gian" if isinstance(exc, queue.Empty) else str(exc))), None, None))
         finally:
+            if watch is not None and self.watch_ready is watch:
+                self.watch_ready = None
             if proc and proc.poll() is None:
                 proc.terminate()
                 try:
@@ -460,13 +505,48 @@ class Dashboard:
                 except subprocess.TimeoutExpired:
                     proc.kill()
 
+    def publish_limits(self, uid, data, email, watch=None):
+        limits = (data.get("rateLimitsByLimitId") or {}).get("codex") or data.get("rateLimits") or {}
+        def window(key):
+            value = limits.get(key) or {}
+            used = value.get("usedPercent")
+            if not isinstance(used, (int, float)):
+                return "—"
+            remaining = max(0, min(100, 100 - used))
+            stamp = value.get("resetsAt")
+            when = datetime.fromtimestamp(stamp).strftime("%d/%m %H:%M") if isinstance(stamp, (int, float)) else ""
+            return f"{remaining:g}% · {when}" if when else f"{remaining:g}%"
+        windows = [limits.get(name) for name in ("primary", "secondary")]
+        used = [value.get("usedPercent") for value in windows if isinstance(value, dict)
+                and isinstance(value.get("usedPercent"), (int, float))]
+        remaining = min(max(0, min(100, 100 - value)) for value in used) if used else None
+        individual = limits.get("individualLimit") or {}
+        individual_remaining = individual.get("remainingPercent")
+        if isinstance(individual_remaining, (int, float)):
+            remaining = min(remaining, individual_remaining) if remaining is not None else None
+        allowed = data.get("ordinaryUsageAllowed") is not False and limits.get("spendControlReached") is not True
+        eligible = allowed and remaining is not None and remaining > 0
+        status = "Cập nhật " + datetime.now().strftime("%H:%M:%S")
+        if not allowed:
+            status = "Bị giới hạn usage hoặc chi tiêu"
+        self.queue.put((uid, (window("primary"), window("secondary"), status),
+                        {"remaining": remaining, "eligible": eligible,
+                         "five_reset": (limits.get("primary") or {}).get("resetsAt"),
+                         "week_reset": (limits.get("secondary") or {}).get("resetsAt")}, email, watch))
+
     def poll(self):
         while True:
             try:
-                uid, result, availability, email = self.queue.get_nowait()
+                uid, result, availability, email, *source = self.queue.get_nowait()
             except queue.Empty:
                 break
-            self.pending.discard(uid)
+            watch = source[0] if source else None
+            if watch is None:
+                self.pending.discard(uid)
+            elif watch.is_set() or uid != self.selected:
+                continue
+            else:
+                self.event_count += 1
             if uid == "desktop":
                 self.desktop_email = email
             else:
@@ -477,6 +557,10 @@ class Dashboard:
                     self.account_emails.pop(uid, None)
                 if availability is not None:
                     self.availability[uid] = availability
+                    if availability["remaining"] is not None:
+                        self.last_success[uid] = datetime.now().strftime("%H:%M:%S")
+                else:
+                    self.availability.pop(uid, None)
             self.update_active_account()
             if self.selected is None and self.active_id:
                 self.selected = self.active_id
@@ -491,9 +575,11 @@ class Dashboard:
         if item.get("desktop"):
             self.status.config(text="Đăng nhập tài khoản desktop trong ứng dụng Codex.")
             return
-        home = Path(item["codexHome"])
-        if not home.is_dir():
-            messagebox.showerror("Codex", "Profile chưa sẵn sàng.")
+        try:
+            home = Path(self.call_bridge("resolveHome", item["profile"]["id"])["home"])
+            executable = codex_executable()
+        except (OSError, ValueError, RuntimeError, KeyError, subprocess.TimeoutExpired) as error:
+            messagebox.showerror("Codex", str(error))
             return
         env = os.environ.copy()
         env["CODEX_HOME"] = str(home)
@@ -502,7 +588,7 @@ class Dashboard:
                     "OPENAI_IDENTITY_PROVIDER_CONFIG"):
             env.pop(key, None)
         try:
-            process = subprocess.Popen([CODEX, "-c", 'cli_auth_credentials_store="keyring"', "login"],
+            process = subprocess.Popen([executable, "-c", 'cli_auth_credentials_store="keyring"', "login"],
                                        cwd=str(Path.home()), env=env,
                                        creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
             self.status.config(text="Hoàn tất đăng nhập trong cửa sổ Codex.")

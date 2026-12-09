@@ -23,6 +23,42 @@ public sealed class App : Application
     }
 }
 
+internal static class DashboardPage
+{
+    internal const string Url = "https://usage-dashboard.invalid/index.html";
+
+    internal static void Load(CoreWebView2 view, string htmlPath)
+    {
+        view.Settings.AreDefaultContextMenusEnabled = false;
+        view.Settings.AreDevToolsEnabled = false;
+        view.Settings.AreHostObjectsAllowed = false;
+        view.NavigationStarting += (_, args) => args.Cancel = args.Uri != Url;
+        view.FrameNavigationStarting += (_, args) => args.Cancel = true;
+        view.NewWindowRequested += (_, args) => args.Handled = true;
+        view.AddWebResourceRequestedFilter("https://usage-dashboard.invalid/*", CoreWebView2WebResourceContext.All);
+        view.WebResourceRequested += (_, args) =>
+        {
+            bool allowed = args.Request.Uri == Url && args.Request.Method == "GET";
+            var content = allowed ? File.OpenRead(htmlPath) : Stream.Null;
+            args.Response = view.Environment.CreateWebResourceResponse(content, allowed ? 200 : 404,
+                allowed ? "OK" : "Not Found",
+                "Content-Type: text/html; charset=utf-8\r\n" +
+                "Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'");
+        };
+        view.Navigate(Url);
+    }
+
+    internal static string ReadExecutable(string root, string key, string fileName)
+    {
+        using var settings = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "executables.local.json")));
+        var path = settings.RootElement.GetProperty(key).GetString();
+        if (path is null || !Path.IsPathFullyQualified(path) || path.StartsWith(@"\\") ||
+            !string.Equals(Path.GetFileName(path), fileName, StringComparison.OrdinalIgnoreCase) || !File.Exists(path))
+            throw new InvalidDataException($"Configure the absolute local path to {fileName}.");
+        return path;
+    }
+}
+
 public sealed class DashboardWindow : Window
 {
     private readonly WebView2 browser = new();
@@ -59,16 +95,8 @@ public sealed class DashboardWindow : Window
         try
         {
             await browser.EnsureCoreWebView2Async();
-            browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
-            browser.CoreWebView2.Settings.AreDevToolsEnabled = false;
-            browser.CoreWebView2.NavigationStarting += (_, args) =>
-            {
-                if (!args.Uri.StartsWith("about:blank", StringComparison.OrdinalIgnoreCase)
-                    && !args.Uri.StartsWith("data:text/html", StringComparison.OrdinalIgnoreCase))
-                    args.Cancel = true;
-            };
             browser.CoreWebView2.WebMessageReceived += OnMessage;
-            browser.NavigateToString(await File.ReadAllTextAsync(htmlPath));
+            DashboardPage.Load(browser.CoreWebView2, htmlPath);
             StartBackend();
             if (Environment.GetCommandLineArgs().Contains("--floating"))
                 SetCompact(true);
@@ -83,7 +111,7 @@ public sealed class DashboardWindow : Window
     {
         string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
         var script = Path.Combine(root, "web_backend.py");
-        backend.StartInfo = new ProcessStartInfo("pythonw.exe")
+        backend.StartInfo = new ProcessStartInfo(DashboardPage.ReadExecutable(root, "pythonw", "pythonw.exe"))
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -95,6 +123,8 @@ public sealed class DashboardWindow : Window
             StandardErrorEncoding = Encoding.UTF8,
             WorkingDirectory = root
         };
+        backend.StartInfo.ArgumentList.Add("-E");
+        backend.StartInfo.ArgumentList.Add("-s");
         backend.StartInfo.ArgumentList.Add("-u");
         backend.StartInfo.ArgumentList.Add(script);
         backend.OutputDataReceived += (_, args) =>
@@ -128,8 +158,10 @@ public sealed class DashboardWindow : Window
     {
         try
         {
+            if (args.Source != DashboardPage.Url) return;
             using var message = JsonDocument.Parse(args.WebMessageAsJson);
             var action = message.RootElement.GetProperty("action").GetString();
+            if (sender != browser.CoreWebView2 && action != "ready") return;
             if (action == "ready")
             {
                 var source = (CoreWebView2)sender!;
@@ -142,7 +174,8 @@ public sealed class DashboardWindow : Window
             {
                 Close();
             }
-            else if (!backend.HasExited)
+            else if (action is ("select" or "refresh" or "refreshSelected" or "sort" or "choose" or "login" or "add" or "rename" or "remove")
+                     && backendStarted && !backend.HasExited)
             {
                 backend.StandardInput.WriteLine(args.WebMessageAsJson);
                 backend.StandardInput.Flush();
@@ -241,21 +274,13 @@ public sealed class FloatingUsageWindow : Window
         try
         {
             await browser.EnsureCoreWebView2Async();
-            browser.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
-            browser.CoreWebView2.Settings.AreDevToolsEnabled = false;
-            browser.CoreWebView2.NavigationStarting += (_, args) =>
-            {
-                if (!args.Uri.StartsWith("about:blank", StringComparison.OrdinalIgnoreCase)
-                    && !args.Uri.StartsWith("data:text/html", StringComparison.OrdinalIgnoreCase))
-                    args.Cancel = true;
-            };
             browser.CoreWebView2.WebMessageReceived += onMessage;
             browser.CoreWebView2.NavigationCompleted += (_, _) =>
             {
                 Post(currentState());
                 Post(JsonSerializer.Serialize(new { type = "mode", compact = true }));
             };
-            browser.NavigateToString(await File.ReadAllTextAsync(htmlPath));
+            DashboardPage.Load(browser.CoreWebView2, htmlPath);
         }
         catch (Exception error)
         {

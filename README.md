@@ -25,3 +25,16 @@ dotnet publish .\WebDashboard\WebDashboard.csproj -c Release --no-self-contained
 ```
 
 WebDashboard dùng WPF và WebView2 cho giao diện. Hai tệp Python ở thư mục gốc xử lý profile và usage. AccountBridge truy cập danh mục tài khoản cục bộ. Biểu tượng ứng dụng sử dụng [Lucide Brain](https://lucide.dev/icons/brain), kèm [giấy phép](WebDashboard/assets/Lucide-LICENSE.txt).
+
+### Cấu hình đường dẫn khi build từ nhánh main
+
+Trước khi chạy launcher, tạo tệp `executables.local.json` ở thư mục gốc của checkout. Điền đường dẫn tuyệt đối tới bản Python và Codex tin cậy trên máy. Khi Codex Desktop cập nhật và đường dẫn thay đổi, cập nhật tệp này.
+
+```json
+{
+  "pythonw": "C:/path/to/Python/pythonw.exe",
+  "codex": "C:/path/to/Codex/codex.exe"
+}
+```
+
+Bản sửa bảo mật nằm trên nhánh main. Gói ZIP v1.0.0 được phát hành trước bản sửa này.

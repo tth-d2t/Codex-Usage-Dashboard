@@ -29,11 +29,12 @@ def state():
         row = app.usage.get(uid, ("—", "—", "Chưa đọc"))
         accounts.append({"id": uid, "name": item["profile"].get("displayName", ""),
                          "five": row[0], "week": row[1], "status": row[2],
+                         "updated": app.last_success.get(uid),
                          "desktop": uid == app.active_id,
                          "eligible": app.availability.get(uid, {}).get("eligible", False),
                          "fiveReset": app.availability.get(uid, {}).get("five_reset"),
                          "weekReset": app.availability.get(uid, {}).get("week_reset")})
-    return {"accounts": accounts, "selected": app.selected,
+    return {"listenerReady": app.watch_ready is not None, "eventCount": app.event_count, "accounts": accounts, "selected": app.selected,
             "status": status_override or app.status.cget("text"),
             "sort": app.sort_column, "descending": app.sort_descending}
 
@@ -45,6 +46,7 @@ def handle(message):
     action = message.get("action")
     uid = message.get("id")
     status_override = ""
+    previous = app.selected
     if action == "select":
         app.selected = uid if any(x["profile"]["id"] == uid for x in app.accounts) else None
         app.redraw()
@@ -78,6 +80,8 @@ def handle(message):
     elif action == "quit":
         app.root.destroy()
         raise SystemExit
+    if action in ("select", "choose") and app.selected and app.selected != previous:
+        app.refresh_selected()
     send()
 
 last = ""
@@ -89,6 +93,7 @@ def pump():
                 handle(incoming.get_nowait())
             except queue.Empty:
                 break
+        app.sync_listener()
         current = json.dumps(state(), ensure_ascii=False, sort_keys=True)
         if current != last:
             last = current

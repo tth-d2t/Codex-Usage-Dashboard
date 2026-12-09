@@ -10,7 +10,7 @@
 </head>
 <body>
 <div class="wrap">
-<header class="top"><div><div class="eyebrow">Codex · PC01</div><h1>Hạn mức tài khoản</h1><div class="muted">5 giờ và tuần · Tự cập nhật mỗi 5 phút</div></div><button onclick="send('compact')" title="Thu nhỏ thành cửa sổ nổi">Thu nhỏ</button></header>
+<header class="top"><div><div class="eyebrow">Codex · PC01</div><h1>Hạn mức tài khoản</h1><div class="muted">Tài khoản đang xem: 60 giây · Các tài khoản khác: 5 phút</div></div><button onclick="send('compact')" title="Thu nhỏ thành cửa sổ nổi">Thu nhỏ</button></header>
 <div class="toolbar"><button class="primary" onclick="edit('add')">+ Thêm user</button><button onclick="edit('rename')">Đổi tên</button><button onclick="removeUser()">Gỡ user</button><button onclick="send('login')">Đăng nhập</button><button onclick="send('refresh')">Làm mới tất cả</button><button onclick="send('choose')">Chọn còn nhiều</button></div>
 <div class="sort">Sắp xếp <button data-sort="name" onclick="sort('name')">Tài khoản</button><button data-sort="five" onclick="sort('five')">5 giờ</button><button data-sort="weekly" onclick="sort('weekly')">Tuần</button><button data-sort="state" onclick="sort('state')">Trạng thái</button></div>
 <div class="layout">
@@ -19,7 +19,7 @@
 </div>
 <div class="bottom"><span class="status" id="status">Đang kết nối…</span></div>
 </div>
-<div class="compact" title="Nhấp đúp chuột trái để mở dashboard · Giữ và kéo chuột trái để di chuyển"><div class="compact-main"><div id="mini-ring"></div><div class="compact-metrics"><div class="mini-line blue" id="mini-five-reset" aria-label="Hạn mức 5 giờ"></div><div class="mini-line green" id="mini-week-reset" aria-label="Hạn mức tuần"></div></div></div></div>
+<div class="compact" title="Nhấp đúp chuột trái để mở dashboard · Giữ và kéo chuột trái để di chuyển"><div class="compact-main"><div id="mini-ring"></div><div class="compact-metrics"><div class="mini-line blue" id="mini-five-reset" aria-label="Hạn mức 5 giờ"></div><div class="mini-line green" id="mini-week-reset" aria-label="Hạn mức tuần"></div><div id="mini-updated" style="color:white;font-size:11px;text-shadow:0 1px 3px black,0 0 4px black"></div></div></div></div>
 <div class="modal" id="modal"><div class="dialog"><h2 id="dialog-title"></h2><input id="dialog-input" maxlength="120" autocomplete="off"><div class="buttons"><button onclick="closeModal()">Hủy</button><button class="primary" onclick="saveName()">Lưu</button></div></div></div>
 <script>
 let state={accounts:[]}, editAction='';
@@ -63,15 +63,17 @@ function ring(a, floating=false){
 function metric(label,stamp,cls){return `<div class="metric"><span class="tag ${cls}">● ${label}</span><div class="small countdown" data-reset="${Number.isFinite(stamp)?stamp:''}">${escapeText(remaining(stamp))}</div></div>`}
 function shortRemaining(stamp){if(!Number.isFinite(stamp)||stamp<=0)return '—';let mins=Math.ceil((stamp*1000-Date.now())/60000);if(mins<=0)return '0m';let days=Math.floor(mins/1440),hours=Math.floor((mins%1440)/60),minutes=mins%60;return [days?days+'d':'',hours?hours+'h':'',minutes||(!days&&!hours)?minutes+'m':''].filter(Boolean).join(' ')}
 function updateCountdowns(){document.querySelectorAll('.countdown').forEach(el=>{const raw=el.dataset.reset,stamp=raw?Number(raw):null;el.textContent=el.dataset.miniValue!==undefined?shortRemaining(stamp):remaining(stamp)})}
+function updatedLabel(a){return a?.updated ? 'Cập nhật '+a.updated : 'Chưa có lần cập nhật'}
 function render(){
  document.getElementById('count').textContent=state.accounts.length+' user';
  const list=document.getElementById('accounts'), scroll=list.scrollTop;
- list.innerHTML=state.accounts.map(a=>`<div class="account ${a.id===state.selected?'selected':''}" data-id="${escapeText(a.id)}" role="button" tabindex="0"><div><div class="name ${a.desktop?'active':''}">${escapeText(a.name)}${a.desktop?' · Desktop':''}</div><div class="small">${escapeText(a.status)}</div></div>${ring(a)}${metric('5 giờ',a.fiveReset,'blue')}${metric('Tuần',a.weekReset,'green')}</div>`).join('')||'<div class="empty">Chưa có user trong catalog.</div>';
+ list.innerHTML=state.accounts.map(a=>`<div class="account ${a.id===state.selected?'selected':''}" data-id="${escapeText(a.id)}" role="button" tabindex="0"><div><div class="name ${a.desktop?'active':''}">${escapeText(a.name)}${a.desktop?' · Desktop':''}</div><div class="small">${escapeText(a.status.startsWith('Cập nhật ') ? '' : a.status+' · ')}${escapeText(updatedLabel(a))}</div></div>${ring(a)}${metric('5 giờ',a.fiveReset,'blue')}${metric('Tuần',a.weekReset,'green')}</div>`).join('')||'<div class="empty">Chưa có user trong catalog.</div>';
  list.scrollTop=scroll;
  list.querySelectorAll('[data-id]').forEach(el=>{el.onclick=()=>send('select',{id:el.dataset.id});el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();el.click()}}});
  document.getElementById('status').textContent=state.status||'';
  document.querySelectorAll('[data-sort]').forEach(el=>{let active=el.dataset.sort===state.sort;el.classList.toggle('active',active);el.textContent=({'name':'Tài khoản','five':'5 giờ','weekly':'Tuần','state':'Trạng thái'}[el.dataset.sort])+(active?(state.descending?' ↓':' ↑'):'')});
  const a=state.accounts.find(x=>x.id===state.selected), f=parts(a?.five), w=parts(a?.week);
+ document.getElementById('mini-updated').textContent=updatedLabel(a);
  document.getElementById('mini-ring').innerHTML=ring(a,true);
  const fiveReset=document.getElementById('mini-five-reset'),weekReset=document.getElementById('mini-week-reset');
  fiveReset.classList.add('countdown');weekReset.classList.add('countdown');

@@ -20,6 +20,9 @@ try
     object result;
     switch (action)
     {
+        case "resolveHome":
+            result = new { home = catalog.GetCodexHome(id) };
+            break;
         case "add":
             if (string.IsNullOrWhiteSpace(name) || name.Length > 120 || name.Any(char.IsControl))
                 throw new ArgumentException("Tên phải có 1–120 ký tự trên một dòng.");
