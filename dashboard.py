@@ -463,7 +463,7 @@ class Dashboard:
                                 raise RuntimeError("Phiên đã bị thu hồi, cần đăng nhập lại")
                             raise RuntimeError(f"{method} thất bại (mã {error.get('code', '?')})")
                         return result.get("result", {})
-            request(1, "initialize", {"clientInfo":{"name":"usage-dashboard","title":"Usage Dashboard","version":"1.0.1"}, "capabilities":{}})
+            request(1, "initialize", {"clientInfo":{"name":"usage-dashboard","title":"Usage Dashboard","version":"1.0.0"}, "capabilities":{}})
             proc.stdin.write(json.dumps({"jsonrpc":"2.0","method":"initialized","params":{}}) + "\n")
             proc.stdin.flush()
             account = request(2, "account/read", {"refreshToken":False})

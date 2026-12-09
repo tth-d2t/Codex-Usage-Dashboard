@@ -174,7 +174,7 @@ public sealed class DashboardWindow : Window
             {
                 Close();
             }
-            else if (action is ("select" or "refresh" or "refreshSelected" or "sort" or "choose" or "login" or "add" or "rename" or "remove")
+            else if (action is ("select" or "refresh" or "refreshSelected" or "sort" or "choose" or "login" or "verifyDesktop" or "add" or "rename" or "remove")
                      && backendStarted && !backend.HasExited)
             {
                 backend.StandardInput.WriteLine(args.WebMessageAsJson);

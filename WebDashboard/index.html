@@ -11,7 +11,7 @@
 <body>
 <div class="wrap">
 <header class="top"><div><div class="eyebrow">Codex · PC01</div><h1>Hạn mức tài khoản</h1><div class="muted">Tài khoản đang xem: 60 giây · Các tài khoản khác: 5 phút</div></div><button onclick="send('compact')" title="Thu nhỏ thành cửa sổ nổi">Thu nhỏ</button></header>
-<div class="toolbar"><button class="primary" onclick="edit('add')">+ Thêm user</button><button onclick="edit('rename')">Đổi tên</button><button onclick="removeUser()">Gỡ user</button><button onclick="send('login')">Đăng nhập</button><button onclick="send('refresh')">Làm mới tất cả</button><button onclick="send('choose')">Chọn còn nhiều</button></div>
+<div class="toolbar"><button class="primary" onclick="edit('add')">+ Thêm user</button><button onclick="edit('rename')">Đổi tên</button><button onclick="removeUser()">Gỡ user</button><button onclick="send('login')">Đăng nhập profile</button><button onclick="showDesktopSwitch()">Chuyển tài khoản Desktop</button><button onclick="send('refresh')">Làm mới tất cả</button><button onclick="send('choose')">Chọn còn nhiều</button></div>
 <div class="sort">Sắp xếp <button data-sort="name" onclick="sort('name')">Tài khoản</button><button data-sort="five" onclick="sort('five')">5 giờ</button><button data-sort="weekly" onclick="sort('weekly')">Tuần</button><button data-sort="state" onclick="sort('state')">Trạng thái</button></div>
 <div class="layout">
 <section class="panel"><div class="panel-head"><h2>Tài khoản</h2><span class="muted" id="count"></span></div><div class="accounts" id="accounts"></div></section>
@@ -21,6 +21,16 @@
 </div>
 <div class="compact" title="Nhấp đúp chuột trái để mở dashboard · Giữ và kéo chuột trái để di chuyển"><div class="compact-main"><div id="mini-ring"></div><div class="compact-metrics"><div class="mini-line blue" id="mini-five-reset" aria-label="Hạn mức 5 giờ"></div><div class="mini-line green" id="mini-week-reset" aria-label="Hạn mức tuần"></div><div id="mini-updated" style="color:white;font-size:11px;text-shadow:0 1px 3px black,0 0 4px black"></div></div></div></div>
 <div class="modal" id="modal"><div class="dialog"><h2 id="dialog-title"></h2><input id="dialog-input" maxlength="120" autocomplete="off"><div class="buttons"><button onclick="closeModal()">Hủy</button><button class="primary" onclick="saveName()">Lưu</button></div></div></div>
+<div class="modal" id="desktop-switch">
+<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="desktop-switch-title">
+<h2 id="desktop-switch-title">Chuyển tài khoản Codex Desktop</h2>
+<p id="desktop-switch-target"></p>
+<p>Đợi lượt hiện tại kết thúc. Trong Codex Desktop, mở menu tài khoản và đăng nhập tài khoản đã chọn. Sau đó quay lại đây để kiểm tra danh tính rồi mở lại chat cục bộ.</p>
+<div class="buttons">
+<button onclick="closeDesktopSwitch()">Đóng</button>
+<button class="primary" onclick="verifyDesktopSwitch()">Kiểm tra tài khoản Desktop</button>
+</div>
+</div></div>
 <script>
 let state={accounts:[]}, editAction='';
 function send(action,extra={}){window.chrome.webview.postMessage({action,...extra})}
@@ -82,6 +92,16 @@ function render(){
  weekReset.dataset.reset=Number.isFinite(a?.weekReset)?a.weekReset:'';
  updateCountdowns();
 }
+let desktopSwitchId;
+function showDesktopSwitch(){
+ const account=state.accounts.find(item=>item.id===state.selected);
+ if(!account){document.getElementById('status').textContent='Chọn một profile trước.';return}
+ desktopSwitchId=account.id;
+ document.getElementById('desktop-switch-target').textContent='Tài khoản đích: '+account.name;
+ document.getElementById('desktop-switch').classList.add('show');
+}
+function closeDesktopSwitch(){document.getElementById('desktop-switch').classList.remove('show')}
+function verifyDesktopSwitch(){closeDesktopSwitch();send('verifyDesktop',{id:desktopSwitchId})}
 function sort(column){send('sort',{column})}
 function edit(action){const selected=state.accounts.find(a=>a.id===state.selected);if(action==='rename'&&!selected){document.getElementById('status').textContent='Chọn user trước.';return}editAction=action;document.getElementById('dialog-title').textContent=action==='add'?'Thêm user':'Đổi tên user';document.getElementById('dialog-input').value=action==='rename'?selected.name:'';document.getElementById('modal').classList.add('show');document.getElementById('dialog-input').focus()}
 function closeModal(){document.getElementById('modal').classList.remove('show')}

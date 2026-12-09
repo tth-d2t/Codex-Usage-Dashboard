@@ -2,6 +2,7 @@ import json
 import queue
 import sys
 import threading
+import time
 import tkinter as tk
 import dashboard
 
@@ -11,6 +12,7 @@ app = dashboard.Dashboard()
 app.root.withdraw()
 incoming = queue.Queue()
 status_override = ""
+desktop_check = None
 
 def read_commands():
     for line in sys.stdin:
@@ -42,7 +44,7 @@ def send():
     print(json.dumps({"type": "state", "data": state()}, ensure_ascii=False), flush=True)
 
 def handle(message):
-    global status_override
+    global status_override, desktop_check
     action = message.get("action")
     uid = message.get("id")
     status_override = ""
@@ -59,6 +61,15 @@ def handle(message):
             app.sort_by(message["column"])
     elif action == "choose":
         app.choose_available()
+    elif action == "verifyDesktop":
+        target = next((item for item in app.accounts if item["profile"]["id"] == uid), None)
+        if target:
+            app.account_emails.pop(uid, None)
+            app.desktop_email = None
+            app.start_read(target)
+            app.start_read(app.desktop_item)
+            desktop_check = (uid, time.monotonic() + 90)
+            status_override = "Đang đối chiếu danh tính đăng nhập cục bộ…"
     elif action == "login":
         app.login()
     elif action in ("add", "rename", "remove"):
@@ -86,13 +97,23 @@ def handle(message):
 
 last = ""
 def pump():
-    global last
+    global last, status_override, desktop_check
     try:
         while True:
             try:
                 handle(incoming.get_nowait())
             except queue.Empty:
                 break
+        if desktop_check:
+            uid, deadline = desktop_check
+            if not ({"desktop", uid} & app.pending) or time.monotonic() >= deadline:
+                profile = app.account_emails.get(uid)
+                desktop = app.desktop_email
+                if profile and desktop and profile.casefold() == desktop.casefold():
+                    status_override = "Đăng nhập cục bộ khớp tài khoản đã chọn. Kiểm tra tài khoản trong Desktop rồi mở lại chat."
+                else:
+                    status_override = "Chưa xác minh được tài khoản đã chọn trong đăng nhập cục bộ."
+                desktop_check = None
         app.sync_listener()
         current = json.dumps(state(), ensure_ascii=False, sort_keys=True)
         if current != last:
