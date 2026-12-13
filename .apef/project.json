@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "project_id": "codex-usage-dashboard",
+  "profile": "generic",
+  "owner_ref": "project-maintainer",
+  "scope": {
+    "include": [
+      "Repository changes explicitly authorized by the task contract"
+    ],
+    "exclude": [
+      "Credentials and machine-local configuration",
+      "Actions outside task scope"
+    ]
+  },
+  "required_gates": [
+    "G01",
+    "G02",
+    "G03",
+    "G06",
+    "G08"
+  ],
+  "task_policy": {
+    "task_directory": ".apef/tasks",
+    "max_automatic_retries": 2
+  },
+  "risk_policy": {
+    "high_risk_requires_owner_approval": true
+  },
+  "allowed_overrides": []
+}
